@@ -14,6 +14,8 @@ export  randomLHC,
 
 using StatsBase
 using Random
+using OhMyThreads
+using Base.Threads: nthreads
 import Random.randperm
 
 abstract type LHCDimension end
@@ -31,17 +33,6 @@ Categorical(x) = Categorical(x,0.0)
 include("GA.jl")
 include("AudzeEglaisObjective.jl")
 
-#make an @threads-equivalent that is a no-op if threading is not requested
-macro maybe_threaded(flag, ex)
-    esc(quote
-        if !$flag
-            $ex
-        else
-            Threads.@threads :static $ex
-        end
-    end)
-end
-
 function randperm(rng,dim::Continuous,n)
     randperm(rng,n)
 end
@@ -55,7 +46,7 @@ function randperm(rng,dim::Categorical,n)
         e = round(Int,i*n/lvls)
         out[s:e] .= i
     end
-    shuffle!(rng,out)    
+    shuffle!(rng,out)
 end
 
 """
@@ -83,9 +74,9 @@ julia> scaleLHC(plan,[(-1,1),(10,100)])
 ```
 """
 function scaleLHC(LHC::Array{T,2},scale_range::Array{Tuple{U,V},1}) where V where U where T
-    
+
     scaledLHC = Array{Float64,2}(undef,size(LHC))
-    
+
     for i in 1:size(LHC,2)
         LHCcol = LHC[:,i]
         old_min, old_max = extrema(LHCcol)
@@ -107,7 +98,7 @@ end
 function randomLHC(rng,n::Int,d::Int)
 
     dims = [Continuous() for i in 1:d]
-        
+
     return randomLHC(rng,n,dims)
 
 end
@@ -137,7 +128,7 @@ end
                                             periodic_ae::Bool=false,
                                             ae_power::Union{Int,Float64}=2) where T <: LHCDimension where U <: AbstractRNG
 Produce an optimized Latin Hyper Cube with `d` dimensions and `n` sample points.
-Optimization is run for `gens` generations. Returns a tuple of the sample plan and 
+Optimization is run for `gens` generations. Returns a tuple of the sample plan and
 the optimization fitness history.
 """
 function LHCoptim(n::Int,d::Int,gens;   rng::U=Random.GLOBAL_RNG,
@@ -147,14 +138,13 @@ function LHCoptim(n::Int,d::Int,gens;   rng::U=Random.GLOBAL_RNG,
                                         dims::Array{T,1}=[Continuous() for i in 1:d],
                                         interSampleWeight::Float64=1.0,
                                         periodic_ae::Bool=false,
-                                        ae_power::Union{Int,Float64}=2,
-                                        threading=false) where T <: LHCDimension where U <: AbstractRNG
+                                        ae_power::Union{Int,Float64}=2,) where T <: LHCDimension where U <: AbstractRNG
 
     #populate first individual
     X = randomLHC(rng,n,d)
 
     LHCoptim!(X,gens,rng=rng,popsize=popsize,ntour=ntour,ptour=ptour,
-                dims=dims,interSampleWeight=interSampleWeight,periodic_ae=periodic_ae,ae_power=ae_power,threading=threading)
+                dims=dims,interSampleWeight=interSampleWeight,periodic_ae=periodic_ae,ae_power=ae_power)
 
 end
 
@@ -168,7 +158,7 @@ end
                                                 periodic_ae::Bool=false,
                                                 ae_power::Union{Int,Float64}=2) where T <: LHCDimension where U <: AbstractRNG
 Same as LHCoptim(n::Int,d::Int,gens;popsize::Int=100,ntour::Int=2,ptour=0.8) but using an
-existing plan. Useful for continued optimization. Returns a tuple of the sample plan and 
+existing plan. Useful for continued optimization. Returns a tuple of the sample plan and
 the optimization fitness history.
 """
 function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
@@ -178,14 +168,13 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
                                             dims::Array{T,1}=[Continuous() for i in 1:size(X,2)],
                                             interSampleWeight::Float64=1.0,
                                             periodic_ae::Bool=false,
-                                            ae_power::Union{Int,Float64}=2,
-                                            threading=false) where T <: LHCDimension where U <: AbstractRNG
+                                            ae_power::Union{Int,Float64}=2,) where T <: LHCDimension where U <: AbstractRNG
 
     #preallocate memory
     n, d = size(X)                             #Num points, num dimensions
     mut_inds = Array{Int}(undef,2)             #Storage of indices to swap in mutation
     tour_inds = Array{Int}(undef,ntour)        #Storage of indices for tournament selection
-        
+
 
     #allocate first population
     pop = [randomLHC(rng,n,dims) for i = 1:popsize]
@@ -212,14 +201,13 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
 
 
     #evaluate first populations fitness
-    @maybe_threaded threading for i = 1:popsize
-        fitness[i] = AudzeEglaisObjective(pop[i];
-                                            interSampleWeight=interSampleWeight,
-                                            dims=dims,
-                                            periodic_ae=periodic_ae,
-                                            ae_power=ae_power)
+    tmap!(fitness, pop) do fp
+        AudzeEglaisObjective(fp;
+                                interSampleWeight=interSampleWeight,
+                                dims=dims,
+                                periodic_ae=periodic_ae,
+                                ae_power=ae_power)
     end
-
 
     #save the best individual and its fitness
     bestfit, bestind = findmax(fitness)
@@ -230,11 +218,6 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
     #ensure fixed crossover is only applied to the continuous dimensions
     continuousDims = findall(dims.==Ref(Continuous()))
 
-    #allocate thread-local storage for crossover
-    numthreads = Threads.nthreads()
-    offsprone = [similar(pop[1][:,1]) for i in 1:numthreads]
-    offsprtwo = [similar(pop[1][:,1]) for i in 1:numthreads]
-
     randlock = ReentrantLock()
 
     #iterate for gens generations
@@ -242,14 +225,21 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
 
         #tournament selection
         sortperm!(fitnessInds,fitness)
-        for i = 2:popsize            
+        for i = 2:popsize
             winnerInd = tournament!(rng,fitnessInds,ntour,tour_inds,ptour)
             nextpop[i] = copy(pop[winnerInd])
         end
-        
+
         #create children from crossover
-        @maybe_threaded threading for i = 2:2:popsize+popEven
-            tid = Threads.threadid()
+        @tasks for i = 2:2:popsize+popEven
+            @set ntasks = 2*nthreads()
+
+            #allocate task-local storage for the offspring
+            @local begin
+                offsprone = similar(pop[1][:,1])
+                offsprtwo = similar(pop[1][:,1])
+            end
+
             for j in continuousDims
                 r = lock(randlock) do
                     rand(rng)
@@ -257,9 +247,9 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
                 if r < 1.0/length(continuousDims)
                     parone = nextpop[i]
                     partwo = nextpop[i+1]
-                    
-                    fixedcross!(rng,offsprone[tid], offsprtwo[tid], view(parone,:,j), view(partwo,:,j),randlock)
-                    nextpop[i][:,j], nextpop[i+1][:,j] = offsprone[tid], offsprtwo[tid]
+
+                    fixedcross!(rng,offsprone, offsprtwo, view(parone,:,j), view(partwo,:,j),randlock)
+                    nextpop[i][:,j], nextpop[i+1][:,j] = offsprone, offsprtwo
                 end
             end
         end
@@ -279,12 +269,12 @@ function LHCoptim!(X::Array{Int,2},gens;    rng::U=Random.GLOBAL_RNG,
         end
 
         #evaluate fitness
-        @maybe_threaded threading for i = 1:popsize
-            fitness[i] = AudzeEglaisObjective(nextpop[i];
-                                                interSampleWeight=interSampleWeight,
-                                                dims=dims,
-                                                periodic_ae=periodic_ae,
-                                                ae_power=ae_power)
+        tmap!(fitness, nextpop) do np
+            AudzeEglaisObjective(np;
+                                    interSampleWeight=interSampleWeight,
+                                    dims=dims,
+                                    periodic_ae=periodic_ae,
+                                    ae_power=ae_power)
         end
 
         #set the first individual to the best and save the fitness
@@ -356,14 +346,14 @@ function subLHCoptim(X,n::Int,gens; rng::U=Random.GLOBAL_RNG,
 
     #iterate for gens generations
     for k = 1:gens
-        
+
         #tournament selection
         sortperm!(fitnessInds,fitness)
         for i = 2:popsize+1
             winnerInd = tournament!(rng,fitnessInds,ntour,tour_inds,ptour)
             nextpop[i] = copy(pop[winnerInd])
         end
-        
+
 
         #perform mutation
         for i = 2:popsize+1
@@ -390,7 +380,7 @@ function subLHCoptim(X,n::Int,gens; rng::U=Random.GLOBAL_RNG,
         bestfit, bestind = findmax(fitness)
         nextpop[1] = nextpop[bestind]
         bestfits[k] = bestfit
-        pop = deepcopy(nextpop)        
+        pop = deepcopy(nextpop)
     end
 
     return pop[1], bestfits
