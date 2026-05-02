@@ -9,7 +9,7 @@
     for i = 2:n
         for j = 1:i-1
             dist_tmp = 0.0
-            for k = 1:d
+            @simd for k = 1:d
                 if periodic_ae
                     @inbounds dist_comp = abs(LHCt[k,i]-LHCt[k,j])
                     dist_comp = min(dist_comp,periodic_n-dist_comp)
