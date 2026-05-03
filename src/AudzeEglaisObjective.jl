@@ -16,7 +16,7 @@
                 else
                     @inbounds dist_comp = LHCt[k,i]-LHCt[k,j]
                 end
-                dist_tmp += dist_comp^2
+                dist_tmp = muladd(dist_comp, dist_comp, dist_tmp)
             end
             #This if statement improves a performance regression when running the entire LHCoptim
             #with the standard power of 2
