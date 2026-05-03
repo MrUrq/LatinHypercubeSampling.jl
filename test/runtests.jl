@@ -41,8 +41,8 @@ end
     sortperm!(fitnessInds,popfit)
 
     tour_inds = Array{Int}(1:15)     #Storage of indices for tournament selection
-    tour_fitinds = Array{Int}(1:15)  #Storage of fitness for tournament selection    
-        
+    tour_fitinds = Array{Int}(1:15)  #Storage of fitness for tournament selection
+
     @test LatinHypercubeSampling.tournament!(rng,fitnessInds,15,tour_inds,1) == 1
     @test LatinHypercubeSampling.tournament!(rng,fitnessInds,15,tour_inds,0) == 6
 end
@@ -75,18 +75,18 @@ end
 
 end
 
-@testset "is optimization result still an LHC" for threading in (true, false)
+@testset "is optimization result still an LHC" begin
     numPoints = 64
     numDims = 10
     numGens = 100
 
-    X = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8,periodic_ae=false,threading=threading)[1]
+    X = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8,periodic_ae=false)[1]
     n, d = size(X)
     for i = 1:d
         @test length(unique(X[:,i])) == n
     end
 
-    X = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8,periodic_ae=true,threading=threading)[1]
+    X = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8,periodic_ae=true)[1]
     n, d = size(X)
     for i = 1:d
         @test length(unique(X[:,i])) == n
@@ -106,27 +106,27 @@ end
 
 end
 
-@testset "is the fittest individual kept" for threading in (true,false)
+@testset "is the fittest individual kept" begin
     numPoints = 64
     numDims = 10
     numGens = 100
 
-    X,fitnesses = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8,threading=threading)
+    X,fitnesses = LHCoptim(numPoints,numDims,numGens;popsize=20,ntour=2,ptour=0.8)
     @test sort(fitnesses) == fitnesses
     fitnesses = subLHCoptim(X,numPoints÷2,numGens;popsize=20,ntour=2,ptour=0.8)[2]
     @test sort(fitnesses) == fitnesses
 end
 
-@testset "categorical LHC" for threading in (true, false)
+@testset "categorical LHC" begin
     numPoints = 64
     numCat = 4
     W = 1.0
     catW= 0.01
     dims = [Continuous(),Continuous(),Categorical(numCat,catW)]
-    
+
     numGens = 100
 
-    X = LHCoptim!(randomLHC(numPoints,dims),numGens;dims=dims,interSampleWeight=W,threading=threading)[1]
+    X = LHCoptim!(randomLHC(numPoints,dims),numGens;dims=dims,interSampleWeight=W)[1]
 
     n, d = size(X)
     for (i, dim) in enumerate(dims)
@@ -150,7 +150,7 @@ end
 
 @testset "scaleLHC" begin
     plan = randomLHC(5,2)
-    scaled_plan = scaleLHC(plan,[(-1,1),(10,100)])    
+    scaled_plan = scaleLHC(plan,[(-1,1),(10,100)])
     @test extrema(scaled_plan; dims=1) == [(-1.0, 1.0)  (10.0, 100.0)]
 end
 
@@ -158,7 +158,7 @@ end
     Random.seed!(1)
     before_lhc = rand(100)
     Random.seed!(1)
-    
+
     LHCoptim(10,3,100,rng=Random.MersenneTwister(1))
 
     after_lhc = rand(100)
